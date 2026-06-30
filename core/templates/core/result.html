@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>AI Analysis Result</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+</head>
+
+<body class="bg-light">
+
+<div class="container mt-5 mb-5">
+
+    <div class="card p-4 shadow border-primary">
+        <h3 class="text-center mb-1">🤖 AI Interview Analysis</h3>
+        <p class="text-center text-muted">Automated review of your responses</p>
+
+        <div class="text-center my-4">
+            <h1 class="display-5">{{ overall_score }}/10</h1>
+            <span class="badge
+                {% if overall_feedback == 'Excellent' %}bg-success
+                {% elif overall_feedback == 'Good' %}bg-warning text-dark
+                {% else %}bg-danger{% endif %} fs-6">
+                {{ overall_feedback }}
+            </span>
+        </div>
+
+        {% if strengths %}
+        <div class="alert alert-success">
+            <strong>Strengths:</strong>
+            <ul class="mb-0">
+                {% for s in strengths %}<li>{{ s }}</li>{% endfor %}
+            </ul>
+        </div>
+        {% endif %}
+
+        {% if improvements %}
+        <div class="alert alert-warning">
+            <strong>Areas to improve:</strong>
+            <ul class="mb-0">
+                {% for i in improvements %}<li>{{ i }}</li>{% endfor %}
+            </ul>
+        </div>
+        {% endif %}
+    </div>
+
+    <div class="card p-4 shadow mt-4">
+        <h5 class="mb-3">Question-by-question breakdown</h5>
+
+        {% for r in results %}
+        <div class="border rounded p-3 mb-3">
+            <p class="fw-bold mb-1">Q: {{ r.question }}</p>
+            <p class="text-muted mb-1">Your answer: {{ r.response|default:"(no answer given)" }}</p>
+            <p class="mb-0">
+                Score: <strong>{{ r.score }}/10</strong> &mdash;
+                <span class="
+                    {% if r.feedback == 'Excellent' %}text-success
+                    {% elif r.feedback == 'Good' %}text-warning
+                    {% else %}text-danger{% endif %}">
+                    {{ r.feedback }}
+                </span>
+            </p>
+        </div>
+        {% empty %}
+        <p class="text-muted">No answers were recorded for this interview.</p>
+        {% endfor %}
+    </div>
+
+    <div class="text-center mt-4">
+        <a href="{% url 'dashboard' %}" class="btn btn-primary">View Full Dashboard</a>
+        <a href="{% url 'home' %}" class="btn btn-outline-secondary">Back to Home</a>
+    </div>
+
+</div>
+
+</body>
+</html>

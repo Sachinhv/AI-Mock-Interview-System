@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>AI Mock Interview</title>
+
+    <!-- Bootstrap -->
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+
+    <!-- Face API -->
+    <script defer src="https://cdn.jsdelivr.net/npm/face-api.js"></script>
+</head>
+
+<body class="bg-dark text-white">
+
+<div class="container mt-4">
+
+    <h2 class="text-center">AI Mock Interview</h2>
+
+    <!-- 🎥 VIDEO -->
+    <div class="text-center">
+        <video id="video" width="400" height="300" autoplay muted class="border rounded"></video>
+    </div>
+
+    <!-- 🎬 RECORD BUTTONS -->
+    <div class="text-center mt-3">
+        <button onclick="startRecording()" class="btn btn-success">Start Recording</button>
+        <button onclick="stopRecording()" class="btn btn-danger">Stop & Save</button>
+    </div>
+
+    <!-- 🎤 STATUS -->
+    <p class="text-center mt-2" id="status">🎤 Initializing...</p>
+
+    <!-- QUESTIONS -->
+    <div class="card p-3 mt-4 text-dark">
+        <h5 id="question-counter">Question 1 of {{ questions|length }}:</h5>
+        <p id="question">{{ questions.0.text }}</p>
+
+        <textarea id="answer" class="form-control mt-2" placeholder="Speak or type your answer..."></textarea>
+        <p class="mt-2 mb-0" id="last-feedback"></p>
+
+        <button onclick="nextQuestion()" class="btn btn-primary mt-3">Next</button>
+    </div>
+
+</div>
+
+{% csrf_token %}
+
+<script>
+let mediaRecorder;
+let recordedChunks = [];
+let warningCount = 0;
+let streamRef;
+
+// Real questions coming from the database, with their IDs, so answers
+// can actually be saved against the right Question row.
+let questions = [
+    {% for q in questions %}
+    { id: {{ q.id }}, text: "{{ q.text|escapejs }}" }{% if not forloop.last %},{% endif %}
+    {% endfor %}
+];
+const csrftoken = document.querySelector('[name=csrfmiddlewaretoken]').value;
+const interviewId = {{ interview_id }};
+
+// ================= CAMERA + MIC =================
+navigator.mediaDevices.getUserMedia({ video: true, audio: true })
+.then(stream => {
+
+    streamRef = stream;
+
+    document.getElementById('video').srcObject = stream;
+
+    mediaRecorder = new MediaRecorder(stream);
+
+    mediaRecorder.ondataavailable = e => {
+        if (e.data.size > 0) recordedChunks.push(e.data);
+    };
+
+    startVoiceRecognition();
+    startNoiseDetection(stream);
+    startProctoring();
+
+    document.getElementById("status").innerText = "🎤 Camera & Mic Active";
+
+})
+.catch(() => alert("Camera/Mic access denied!"));
+
+// ================= RECORD =================
+function startRecording() {
+    recordedChunks = [];
+    mediaRecorder.start();
+    alert("Recording Started");
+}
+
+function stopRecording() {
+
+    if (mediaRecorder.state !== "inactive") {
+        mediaRecorder.stop();
+    }
+
+    mediaRecorder.onstop = function() {
+
+        let blob = new Blob(recordedChunks, { type: 'video/webm' });
+
+        let formData = new FormData();
+        formData.append("video", blob, "interview.webm");
+
+        fetch('/save-video/', {
+            method: 'POST',
+            body: formData
+        })
+        .then(() => alert("Video Saved Successfully"))
+        .catch(err => console.error(err));
+    };
+}
+
+// ================= VOICE =================
+function startVoiceRecognition() {
+
+    let recognition = new (window.SpeechRecognition || window.webkitSpeechRecognition)();
+    recognition.continuous = true;
+
+    recognition.onresult = function(event) {
+        let transcript = event.results[event.results.length - 1][0].transcript;
+        document.getElementById("answer").value += transcript + " ";
+    };
+
+    recognition.start();
+}
+
+// ================= QUESTIONS =================
+let index = 0;
+
+function saveCurrentAnswer() {
+    const q = questions[index];
+    const answer = document.getElementById("answer").value;
+
+    return fetch('/save-answer/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question_id: q.id, answer: answer })
+    })
+    .then(res => res.json())
+    .then(data => {
+        if (data.feedback) {
+            document.getElementById("last-feedback").innerText =
+                "Last answer score: " + data.score + "/10 (" + data.feedback + ")";
+        }
+    })
+    .catch(err => console.error(err));
+}
+
+function nextQuestion() {
+    saveCurrentAnswer().then(() => {
+        index++;
+
+        if (index < questions.length) {
+            document.getElementById("question-counter").innerText =
+                "Question " + (index + 1) + " of " + questions.length + ":";
+            document.getElementById("question").innerText = questions[index].text;
+            document.getElementById("answer").value = "";
+        } else {
+            alert("Interview Completed!");
+            endInterview(false);
+        }
+    });
+}
+
+// ================= AI PROCTOR =================
+
+// LOAD MODELS
+async function loadModels() {
+    await faceapi.nets.tinyFaceDetector.loadFromUri('/static/models/');
+}
+
+// FACE DETECTION LOOP
+async function detectFaces() {
+
+    const video = document.getElementById('video');
+
+    const detections = await faceapi.detectAllFaces(
+        video,
+        new faceapi.TinyFaceDetectorOptions()
+    );
+
+    if (detections.length === 0) warning("No face detected!");
+    if (detections.length > 1) warning("Multiple people detected!");
+
+    setTimeout(detectFaces, 3000);
+}
+
+// NOISE DETECTION
+function startNoiseDetection(stream) {
+
+    const audioContext = new AudioContext();
+    const mic = audioContext.createMediaStreamSource(stream);
+    const analyser = audioContext.createAnalyser();
+
+    mic.connect(analyser);
+
+    const data = new Uint8Array(analyser.frequencyBinCount);
+
+    function checkNoise() {
+
+        analyser.getByteFrequencyData(data);
+
+        let volume = data.reduce((a, b) => a + b) / data.length;
+
+        if (volume > 70) warning("High background noise!");
+
+        setTimeout(checkNoise, 3000);
+    }
+
+    checkNoise();
+}
+
+// WARNING SYSTEM
+function warning(msg) {
+
+    warningCount++;
+
+    alert(msg + " (Warning " + warningCount + "/4)");
+
+    if (warningCount >= 4) {
+        endInterview(true);
+    }
+}
+
+// END INTERVIEW
+function endInterview(dueToViolation) {
+
+    if (dueToViolation) {
+        alert("Interview Ended due to violations");
+    }
+
+    // Stop camera
+    if (streamRef) {
+        streamRef.getTracks().forEach(track => track.stop());
+    }
+
+    if (mediaRecorder && mediaRecorder.state !== "inactive") {
+        mediaRecorder.stop();
+        mediaRecorder.onstop = function() {
+            let blob = new Blob(recordedChunks, { type: 'video/webm' });
+            let formData = new FormData();
+            formData.append("video", blob, "interview.webm");
+
+            fetch('/save-video/', { method: 'POST', body: formData })
+                .finally(() => {
+                    window.location.href = "/result/" + interviewId + "/";
+                });
+        };
+    } else {
+        window.location.href = "/result/" + interviewId + "/";
+    }
+}
+
+// START PROCTORING
+async function startProctoring() {
+    await loadModels();
+    detectFaces();
+}
+
+</script>
+
+</body>
+</html>
